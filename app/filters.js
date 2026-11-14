@@ -122,6 +122,43 @@ export function getFilterValues() {
     };
 }
 
+const FILTERS_STORAGE_KEY = "iom-jobs:filters";
+
+/**
+ * Persist the current filter selection (including Active-only) to localStorage.
+ * Storage can be unavailable (private mode, blocked site data), so failures are ignored.
+ */
+export function saveFilters() {
+    const values = {
+        ...getFilterValues(),
+        active_only: document.getElementById("filter-active-only")?.checked ?? true,
+    };
+    try {
+        localStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify(values));
+    } catch {
+        // Ignore: filters just won't be remembered
+    }
+}
+
+/**
+ * Load the last saved filter selection. Returns {} if none or unreadable.
+ * Only string fields and a boolean active_only are accepted.
+ */
+export function loadSavedFilters() {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(FILTERS_STORAGE_KEY) || "{}");
+        if (!parsed || typeof parsed !== "object") return {};
+        const result = {};
+        for (const key of ["search", "classification", "hours_type", "last_days"]) {
+            if (typeof parsed[key] === "string") result[key] = parsed[key];
+        }
+        if (typeof parsed.active_only === "boolean") result.active_only = parsed.active_only;
+        return result;
+    } catch {
+        return {};
+    }
+}
+
 /**
  * Clear all filter inputs
  */

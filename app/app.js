@@ -4,7 +4,7 @@
 import { CONFIG } from "./config.js";
 import { getPaginationHTML, getStatsHTML } from "./jobCard.js";
 import { getJobListHTML } from "./jobList.js";
-import { getFilterPanelHTML, getFilterValues } from "./filters.js";
+import { getFilterPanelHTML, getFilterValues, saveFilters, loadSavedFilters } from "./filters.js";
 import { AskComponent } from "./askComponent.js";
 
 class JobsApp {
@@ -66,6 +66,7 @@ class JobsApp {
             }
             // Active only checkbox triggers server reload
             if (e.target.id === "filter-active-only") {
+                saveFilters(); // capture any edits still inside the debounce window
                 this.loadAllJobs();
             }
         });
@@ -189,6 +190,7 @@ class JobsApp {
         const lastDays = document.getElementById("filter-last-days");
         if (lastDays) lastDays.value = "";
         this.toggleSearchClear("");
+        saveFilters();
 
         // Reset filtered jobs to all jobs
         this.filteredJobs = [...this.allJobs];
@@ -250,7 +252,8 @@ class JobsApp {
             // Load all jobs (no pagination, high limit)
             const params = new URLSearchParams();
             params.set("limit", "1000");
-            const activeOnly = document.getElementById("filter-active-only")?.checked ?? true;
+            const activeOnly = document.getElementById("filter-active-only")?.checked
+                ?? loadSavedFilters().active_only ?? true;
             params.set("active_only", activeOnly.toString());
 
             const response = await fetch(`${this.API_URL}?${params.toString()}`);
@@ -351,6 +354,7 @@ class JobsApp {
         this.displayJobs();
         this.updateResultCount();
         this.toggleClearFiltersButton(filters);
+        saveFilters();
     }
 
     displayJobs() {
@@ -366,7 +370,9 @@ class JobsApp {
 
     displayFilters() {
         if (!this.filterPanel) return;
-        this.filterPanel.innerHTML = getFilterPanelHTML(this.filterOptions, {});
+        // Restore the last saved selection (also keeps filters intact when
+        // the panel re-renders after toggling Active-only)
+        this.filterPanel.innerHTML = getFilterPanelHTML(this.filterOptions, loadSavedFilters());
     }
 
     updateResultCount() {
@@ -481,6 +487,8 @@ class JobsApp {
         if (activeOnly) activeOnly.checked = true;
 
         this.toggleSearchClear("");
+        // Save before a reload, which re-renders the panel from saved filters
+        saveFilters();
 
         // If we were showing all jobs, reload to get active only
         if (wasUnchecked) {
