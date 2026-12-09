@@ -23,7 +23,7 @@ export const JobQuerySchema = z.object({
 
 // Scrape request validation (admin endpoint)
 export const ScrapeRequestSchema = z.object({
-    type: z.enum(["full", "recent"]).default("recent"),
+    type: z.enum(["full", "recent", "jobtrain"]).default("recent"),
 });
 
 // Injection patterns to detect and reject

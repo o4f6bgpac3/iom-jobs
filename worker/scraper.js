@@ -2,7 +2,11 @@
 // Fetches, parses, and stores job listings with real-time updates
 
 import { CONFIG } from "./config.js";
-import { parseJobListings, parseJobDetail, parsePagination, extractJobtrainUrl, isJobtrainRedirect, parseJobtrainDetail } from "./parser.js";
+import {
+    parseJobListings, parseJobDetail, parsePagination,
+    extractJobtrainUrl, isJobtrainRedirect, parseJobtrainDetail,
+    parseJobtrainCards, extractJobtrainJobIds, isJobtrainSource,
+} from "./parser.js";
 import { getBrowserHeaders, sleep, generateJobGuid, parseSalaryRange } from "./utils.js";
 
 /**
@@ -187,6 +191,156 @@ export async function scrapeJobs(env, forceFullScrape = false) {
 }
 
 /**
+ * Scrape the Isle of Man Public Service listings on Jobtrain (second source).
+ *
+ * Pages through the "Load More" endpoint until a page comes back empty.
+ * Many of these jobs are also advertised on gov.im with a link to Jobtrain;
+ * those are skipped here, and any Jobtrain copy stored before the gov.im row
+ * was enriched is removed, so each job appears once (the gov.im row wins).
+ * Descriptions are filled in later by the enrichment run.
+ * @param {Object} env - Cloudflare environment bindings
+ * @returns {Object} Scrape results
+ */
+export async function scrapeJobtrain(env) {
+    const startTime = Date.now();
+    const cfg = CONFIG.jobtrain;
+    const logId = await logScrapeStart(env, "jobtrain");
+
+    let fetchAttempts = 0;
+    let fetchSuccesses = 0;
+    let sampleHtml = null;
+    let fetchError = null;
+    let totalMatches = null;
+    const jobsById = new Map();
+
+    // Browser navigation headers, as if the fragment URL were opened from the listing.
+    // Do NOT send X-Requested-With: with it, Jobtrain omits salary, closing date,
+    // department etc. from every card (verified Dec 2026).
+    const pageHeaders = {
+        "Referer": cfg.listingUrl,
+        "Origin": null,
+        "Sec-Fetch-Site": "same-origin",
+    };
+
+    try {
+        for (let page = 0; page < cfg.maxPages; page++) {
+            const skip = page * cfg.pageSize;
+            fetchAttempts++;
+            const result = await fetchPage(`${cfg.cardsUrl}?Skip=${skip}`, pageHeaders);
+            if (sampleHtml === null && result.rawText) sampleHtml = result.rawText;
+
+            if (!result.html) {
+                fetchError = result.error || "unknown error";
+                console.error(`Jobtrain: failed to fetch Skip=${skip}: ${fetchError}`);
+                break;
+            }
+            fetchSuccesses++;
+
+            const parsed = parseJobtrainCards(result.html);
+            if (parsed.totalMatches !== null) totalMatches = parsed.totalMatches;
+            const before = jobsById.size;
+            for (const job of parsed.jobs) jobsById.set(job.jobtrain_id, job);
+            console.log(`Jobtrain Skip=${skip}: ${parsed.jobs.length} cards`);
+
+            // Stop on an empty page, a page with nothing new, or once we have everything
+            if (parsed.jobs.length === 0 || jobsById.size === before) break;
+            if (totalMatches !== null && jobsById.size >= totalMatches) break;
+
+            await sleep(CONFIG.scraper.requestDelayMs);
+        }
+
+        const found = jobsById.size;
+
+        if (fetchSuccesses === 0) {
+            const errorMsg = `Jobtrain fetch failed: ${fetchError}`;
+            await logScrapeComplete(env, logId, 0, 0, 0, "failed", errorMsg, sampleHtml);
+            return { success: false, error: errorMsg };
+        }
+        if (found === 0) {
+            const errorMsg = `Jobtrain parser found 0 jobs despite ${fetchSuccesses} successful fetches. HTML structure may have changed.`;
+            await logScrapeComplete(env, logId, 0, 0, 0, "failed", errorMsg, sampleHtml);
+            return { success: false, error: errorMsg };
+        }
+
+        // Jobtrain IDs already covered by gov.im rows
+        const govimIds = await getGovimJobtrainIds(env);
+
+        // Remove Jobtrain copies of jobs that gov.im now covers (stored before
+        // the gov.im row was enriched and revealed its Jobtrain link)
+        const stored = await env.DB.prepare(`SELECT guid FROM jobs WHERE guid LIKE 'jobtrain-%'`).all();
+        const duplicateGuids = (stored.results || [])
+            .map(r => r.guid)
+            .filter(guid => govimIds.has(guid.slice("jobtrain-".length)));
+        let removed = 0;
+        for (let i = 0; i < duplicateGuids.length; i += 50) {
+            const chunk = duplicateGuids.slice(i, i + 50);
+            const res = await env.DB.prepare(
+                `DELETE FROM jobs WHERE guid IN (${chunk.map(() => "?").join(",")})`
+            ).bind(...chunk).run();
+            removed += res.meta?.changes || 0;
+        }
+
+        const newJobs = [...jobsById.values()].filter(j => !govimIds.has(j.jobtrain_id));
+        const { inserted, updated } = await storeJobsBasic(env, newJobs);
+
+        const skipped = found - newJobs.length;
+
+        // Cards that parse but lack their detail fields mean the markup or the
+        // server's response changed; flag it rather than silently storing bare titles.
+        const withClosingDate = [...jobsById.values()].filter(j => j.closing_date).length;
+        const problems = [];
+        if (fetchError !== null) problems.push(`Stopped early: ${fetchError}`);
+        if (withClosingDate < found / 2) problems.push(`Only ${withClosingDate}/${found} cards had a closing date; card fields may have changed`);
+        const status = problems.length ? "partial" : "success";
+        const message = problems.length ? problems.join("; ") : null;
+        await logScrapeComplete(env, logId, found, inserted, updated, status, message, sampleHtml);
+
+        const duration = ((Date.now() - startTime) / 1000).toFixed(1);
+        console.log(`Jobtrain scrape: ${found} found (site reports ${totalMatches ?? "?"}), ${skipped} already on gov.im, ${newJobs.length} stored, ${removed} duplicates removed in ${duration}s`);
+
+        return {
+            success: true,
+            message: `Scraped ${found} Jobtrain jobs`,
+            stats: {
+                found,
+                siteTotal: totalMatches,
+                alreadyOnGovim: skipped,
+                stored: newJobs.length,
+                duplicatesRemoved: removed,
+                fetchAttempts,
+                fetchSuccesses,
+                duration: `${duration}s`,
+            },
+        };
+    } catch (error) {
+        console.error("Jobtrain scrape error:", error);
+        await logScrapeComplete(env, logId, jobsById.size, 0, 0, "failed", error.message, sampleHtml);
+        return { success: false, error: error.message };
+    }
+}
+
+/**
+ * Jobtrain job IDs referenced by gov.im-sourced jobs (their adverts link to
+ * jobtrain.co.uk/...displayjob.aspx?jobid=N once enriched).
+ * @returns {Promise<Set<string>>}
+ */
+async function getGovimJobtrainIds(env) {
+    const rows = await env.DB.prepare(`
+        SELECT description, apply_url FROM jobs
+        WHERE guid NOT LIKE 'jobtrain-%'
+          AND (description LIKE '%jobtrain.co.uk%' OR apply_url LIKE '%jobtrain.co.uk%')
+    `).all();
+
+    const ids = new Set();
+    for (const row of rows.results || []) {
+        for (const id of extractJobtrainJobIds(`${row.description || ""} ${row.apply_url || ""}`)) {
+            ids.add(id);
+        }
+    }
+    return ids;
+}
+
+/**
  * Check if the jobs table is empty
  */
 async function isEmptyDatabase(env) {
@@ -203,7 +357,7 @@ async function isEmptyDatabase(env) {
  * Fetch a single page with browser-like headers
  * @returns {{ html: string|null, rawText: string|null, error: string|null, wafBlocked: boolean }}
  */
-async function fetchPage(url) {
+async function fetchPage(url, headerOverrides = {}) {
     try {
         // Build headers with Referer to help pass WAF checks
         const headers = getBrowserHeaders();
@@ -211,6 +365,11 @@ async function fetchPage(url) {
         const urlObj = new URL(url);
         headers["Referer"] = `${urlObj.origin}/`;
         headers["Origin"] = urlObj.origin;
+        // Overrides win; a null value removes the header
+        for (const [key, value] of Object.entries(headerOverrides)) {
+            if (value === null) delete headers[key];
+            else headers[key] = value;
+        }
 
         const response = await fetch(url, {
             method: "GET",
@@ -356,12 +515,32 @@ async function enrichJobDetails(env, logId) {
                 continue;
             }
             const html = result.html;
-            let details = parseJobDetail(html);
-            let info = details.additional_info || {};
+            let details;
+            let info;
+
+            if (isJobtrainSource(job.source_url)) {
+                // Job sourced directly from Jobtrain: the card already gave us the
+                // structured fields; the detail page supplies description and reference.
+                const jt = parseJobtrainDetail(html);
+                details = { description: jt.description, apply_url: job.source_url };
+                info = {};
+                if (jt.reference) info.reference = jt.reference;
+                if (jt.salary) info.salary = jt.salary;
+                if (jt.location) info.location = jt.location;
+                if (jt.employer) info.employer = jt.employer;
+                if (jt.job_type) info.job_type = jt.job_type;
+                if (jt.closing_date) info.closing_date = jt.closing_date;
+                if (!details.description) {
+                    console.log(`  ✗ Jobtrain page had no description`);
+                }
+            } else {
+                details = parseJobDetail(html);
+                info = details.additional_info || {};
+            }
 
             // Check if the description is just a jobtrain redirect
             // If so, fetch the full content from jobtrain
-            if (isJobtrainRedirect(details.description)) {
+            if (!isJobtrainSource(job.source_url) && isJobtrainRedirect(details.description)) {
                 const jobtrainUrl = extractJobtrainUrl(details.description);
                 if (jobtrainUrl) {
                     console.log(`  → Fetching jobtrain content: ${jobtrainUrl}`);

@@ -10,6 +10,7 @@ A job search application that scrapes and displays Isle of Man Government job li
 - **Advanced Filtering** - Filter by employer, location, classification, salary range, and hours type
 - **Natural Language Queries** - Ask questions like "What IT jobs are available?" or "Show me part-time jobs in Douglas"
 - **Jobtrain Enrichment** - Automatically fetches full job details from jobtrain.co.uk when listings only contain redirect links
+- **Jobtrain as a Second Source** - Also lists Isle of Man Public Service jobs posted only on [Jobtrain](https://www.jobtrain.co.uk/iomgovjobs/Home/Job), skipping any already listed on gov.im
 - **Daily Updates** - Automated scraping keeps listings current via cron
 - **Responsive Design** - Works on desktop and mobile devices
 - **SEO Optimized** - Includes structured data, sitemap, and meta tags
@@ -304,7 +305,13 @@ These can be set as secrets to override defaults:
 
 ### Scheduled Scraping
 
-Jobs are automatically scraped daily at 06:00 UTC via Cloudflare cron triggers (configured in `wrangler.toml`).
+Jobs are scraped twice daily via Cloudflare cron triggers (configured in `wrangler.toml`):
+
+- 06:00 / 18:00 UTC: gov.im listings
+- 06:30 / 18:30 UTC: enrichment (detail pages, including Jobtrain descriptions)
+- 06:45 / 18:45 UTC: Jobtrain listings (pages through the site's "Load More" endpoint, `/iomgovjobs/Home/_JobCard?Skip=N`). Runs after enrichment so jobs already advertised on gov.im are recognised by their Jobtrain link and not listed twice.
+
+Trigger a Jobtrain scrape manually with `POST /scrape` and body `{"type": "jobtrain"}`.
 
 ---
 

@@ -9,6 +9,16 @@ const SCRAPER_DEFAULTS = {
     userAgent: "IOM-Job-Scraper/1.0 (+https://github.com/example/iom-job-scraper)",
 };
 
+// Jobtrain (Isle of Man Public Service careers site) - second source.
+// No public API: the listing's "Load More" button calls cardsUrl?Skip=N,
+// which returns 12 job cards as an HTML fragment.
+const JOBTRAIN_DEFAULTS = {
+    listingUrl: "https://www.jobtrain.co.uk/iomgovjobs/Home/Job",
+    cardsUrl: "https://www.jobtrain.co.uk/iomgovjobs/Home/_JobCard",
+    pageSize: 12,
+    maxPages: 25, // 300 jobs; currently ~84 listed
+};
+
 // LLM settings (Venice.ai default, OpenAI-compatible)
 const LLM_DEFAULTS = {
     apiUrl: "https://api.venice.ai/api/v1/chat/completions",
@@ -90,6 +100,7 @@ export function getRecentListingUrl() {
 // Central configuration object
 export const CONFIG = {
     scraper: SCRAPER_DEFAULTS,
+    jobtrain: JOBTRAIN_DEFAULTS,
     llm: LLM_DEFAULTS,
     rateLimit: RATE_LIMIT_DEFAULTS,
     cache: CACHE_DEFAULTS,

@@ -9,7 +9,8 @@
     "db:init": "wrangler d1 execute iom-jobs --file=./database.sql",
     "db:init:local": "wrangler d1 execute iom-jobs --local --file=./database.sql",
     "scrape": "node scrape-local.js",
-    "scrape:full": "node scrape-local.js --full"
+    "scrape:full": "node scrape-local.js --full",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "better-sqlite3": "^12.5.0",

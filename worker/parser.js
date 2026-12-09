@@ -1,31 +1,116 @@
 // HTML Parser for IOM Government Job Search
 // Extracts job listings from the search results page
 
-import { cleanText, parseDate, generateJobGuid } from "./utils.js";
+import { cleanText, parseDate, generateJobGuid, parseSalaryRange } from "./utils.js";
+
+const JOBTRAIN_ORIGIN = "https://www.jobtrain.co.uk";
 
 /**
  * Extract jobtrain.co.uk URL from description text
+ * Prefers a link to a specific job (jobid=N) over generic links such as
+ * the vacancies index, which gov.im adverts often include as well.
  * @param {string} text - Description text that may contain a jobtrain link
  * @returns {string|null} The jobtrain URL if found, null otherwise
  */
 export function extractJobtrainUrl(text) {
     if (!text) return null;
 
-    // Match jobtrain.co.uk URLs with various patterns
-    const patterns = [
-        /https?:\/\/(?:www\.)?jobtrain\.co\.uk\/[^\s<>"']+/gi,
-    ];
+    const matches = text.match(/https?:\/\/(?:www\.)?jobtrain\.co\.uk\/[^\s<>"']+/gi);
+    if (!matches) return null;
 
-    for (const pattern of patterns) {
-        const match = text.match(pattern);
-        if (match) {
-            // Clean up the URL - remove trailing punctuation and tracking params for cleaner URLs
-            let url = match[0].replace(/[.,;:!?)]+$/, "");
-            return url;
-        }
+    // Remove trailing punctuation picked up from surrounding prose
+    const urls = matches.map(u => u.replace(/[.,;:!?)]+$/, ""));
+    return urls.find(u => /[?&]jobid=\d+/i.test(u)) || urls[0];
+}
+
+/**
+ * Extract every Jobtrain job ID referenced by jobtrain.co.uk links in text.
+ * gov.im adverts link as displayjob.aspx?jobid=N; Jobtrain's own pages use JobDetail?JobId=N.
+ * @param {string} text
+ * @returns {string[]} Job IDs (as strings)
+ */
+export function extractJobtrainJobIds(text) {
+    if (!text) return [];
+    const ids = [];
+    for (const m of text.matchAll(/jobtrain\.co\.uk\/[^\s<>"']*?[?&]jobid=(\d+)/gi)) {
+        ids.push(m[1]);
+    }
+    return ids;
+}
+
+/**
+ * Whether a URL points at a Jobtrain-hosted job
+ */
+export function isJobtrainSource(url) {
+    return !!url && /^https?:\/\/(?:www\.)?jobtrain\.co\.uk\//i.test(url);
+}
+
+/**
+ * GUID for a job sourced directly from Jobtrain (stable across URL variants)
+ */
+export function jobtrainGuid(jobId) {
+    return `jobtrain-${jobId}`;
+}
+
+/**
+ * Parse a page of Jobtrain job cards, as returned by the "Load More" endpoint
+ * (/iomgovjobs/Home/_JobCard?Skip=N) or embedded in the listing page.
+ * @param {string} html
+ * @returns {{ jobs: Array, totalMatches: number|null }}
+ */
+export function parseJobtrainCards(html) {
+    const jobs = [];
+    const totalMatch = html.match(/id="totalMatchRecords"\s+value="(\d+)"/i);
+    const totalMatches = totalMatch ? parseInt(totalMatch[1], 10) : null;
+
+    // Split into one chunk per card; the first chunk is preamble
+    const chunks = html.split(/<div[^>]*class="[^"]*\bjob-card\b[^"]*"[^>]*>/i).slice(1);
+
+    for (const chunk of chunks) {
+        const link = chunk.match(/<a[^>]*href="([^"]*JobDetail\?JobId=(\d+)[^"]*)"[^>]*>([\s\S]*?)<\/a>/i);
+        if (!link) continue;
+
+        const jobId = link[2];
+        const title = cleanText(link[3]);
+        if (!title) continue;
+
+        const field = (cls) => {
+            const m = chunk.match(new RegExp(`<p[^>]*class="[^"]*jobdetailsitem\\s+${cls}\\b[^"]*"[^>]*>([\\s\\S]*?)<\\/p>`, "i"));
+            if (!m) return null;
+            // Drop the "<strong>Label:</strong>" prefix
+            return cleanText(m[1].replace(/<strong>[\s\S]*?<\/strong>/i, "")) || null;
+        };
+
+        const salaryText = field("salary");
+        const salary = parseSalaryRange(salaryText);
+        const hours = field("hours");
+        const hoursLower = (hours || "").toLowerCase();
+        let hoursType = null;
+        if (/full[\s-]?time/.test(hoursLower)) hoursType = "full-time";
+        else if (/part[\s-]?time/.test(hoursLower)) hoursType = "part-time";
+
+        const sourceUrl = `${JOBTRAIN_ORIGIN}/iomgovjobs/Job/JobDetail?JobId=${jobId}`;
+
+        jobs.push({
+            jobtrain_id: jobId,
+            title,
+            employer: field("department"),
+            location: field("location"),
+            salary_text: salaryText,
+            salary_min: salary.min,
+            salary_max: salary.max,
+            salary_type: salary.type,
+            job_type: field("employmenttype"),
+            closing_date: parseDate(field("closingdate")),
+            hours_option: hours,
+            hours_type: hoursType,
+            source_url: sourceUrl,
+            guid: jobtrainGuid(jobId),
+            scraped_at: new Date().toISOString(),
+        });
     }
 
-    return null;
+    return { jobs, totalMatches };
 }
 
 /**
@@ -60,6 +145,7 @@ export function parseJobtrainDetail(html) {
         closing_date: null,
         posted_date: null,
         title: null,
+        reference: null,
     };
 
     // Extract JSON-LD structured data (most reliable source)
@@ -135,6 +221,13 @@ export function parseJobtrainDetail(html) {
                 break;
             }
         }
+    }
+
+    // Job reference, e.g. "Job Reference: IOMF-026013"
+    const refMatch = html.match(/data-testid="span-reference"[^>]*>\s*([^<]{2,60}?)\s*</i)
+        || html.match(/Job Reference:?\s*(?:<[^>]+>\s*)*([A-Z0-9][A-Z0-9\-\/]{2,40})/i);
+    if (refMatch) {
+        detail.reference = cleanText(refMatch[1]);
     }
 
     return detail;

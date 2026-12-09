@@ -18,9 +18,12 @@ database_id = "YOUR_D1_DATABASE_ID"
 binding = "RATE_LIMITER"
 id = "YOUR_KV_NAMESPACE_ID"
 
-# Scheduled cron triggers - run daily at 06:00 UTC
+# Scheduled cron triggers
+# - gov.im scrape at 06:00 and 18:00 UTC
+# - Enrichment at 06:30 and 18:30 UTC (separate invocation to avoid subrequest limits)
+# - Jobtrain (second source) at 06:45 and 18:45 UTC, after enrichment for de-duplication
 [triggers]
-crons = ["0 6 * * *"]
+crons = ["0 6,18 * * *", "30 6,18 * * *", "45 6,18 * * *"]
 
 [observability]
 enabled = true

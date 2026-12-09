@@ -2,7 +2,7 @@
 // Main entry point for API and scheduled scraping
 
 import { CONFIG } from "./config.js";
-import { scrapeJobs, getLastScrapeStatus } from "./scraper.js";
+import { scrapeJobs, scrapeJobtrain, getLastScrapeStatus } from "./scraper.js";
 import { validateQueryParams, ScrapeRequestSchema } from "./validation.js";
 import { handleAskRequest, handleAskStreamRequest } from "./ask.js";
 
@@ -276,9 +276,10 @@ async function handleHealthRequest(env) {
 
         const logs = recentLogs.results || [];
 
-        // Separate scrape and enrichment logs
-        const scrapeLogs = logs.filter(l => l.url_type !== "enrichment");
+        // Separate gov.im scrape, Jobtrain scrape and enrichment logs
+        const scrapeLogs = logs.filter(l => l.url_type !== "enrichment" && l.url_type !== "jobtrain");
         const enrichmentLogs = logs.filter(l => l.url_type === "enrichment");
+        const jobtrainLogs = logs.filter(l => l.url_type === "jobtrain");
 
         // Analyze health
         const lastScrape = scrapeLogs[0] || null;
@@ -311,6 +312,12 @@ async function handleHealthRequest(env) {
         // Issue: Last enrichment failed
         if (lastEnrichment && lastEnrichment.status === "failed") {
             issues.push(`Last enrichment failed: ${lastEnrichment.error_message || "unknown error"}`);
+        }
+
+        // Issue: Last Jobtrain scrape failed
+        const lastJobtrain = jobtrainLogs[0] || null;
+        if (lastJobtrain && lastJobtrain.status === "failed") {
+            issues.push(`Last Jobtrain scrape failed: ${lastJobtrain.error_message || "unknown error"}`);
         }
 
         // Determine overall health
@@ -479,8 +486,9 @@ async function handleScrapeRequest(request, env) {
             };
         }
 
-        const forceFullScrape = validation.data.type === "full";
-        const result = await scrapeJobs(env, forceFullScrape);
+        const result = validation.data.type === "jobtrain"
+            ? await scrapeJobtrain(env)
+            : await scrapeJobs(env, validation.data.type === "full");
 
         return {
             result,
@@ -642,11 +650,22 @@ export default {
      * Scheduled handler for daily scraping and enrichment
      * - 06:00 and 18:00 UTC: Main scrape (listing pages)
      * - 06:30 and 18:30 UTC: Enrichment (detail pages)
+     * - 06:45 and 18:45 UTC: Jobtrain listing (after enrichment, so gov.im
+     *   rows already carry their Jobtrain links for de-duplication)
      */
     async scheduled(event, env, ctx) {
         const isEnrichmentTrigger = event.cron === "30 6,18 * * *";
+        const isJobtrainTrigger = event.cron === "45 6,18 * * *";
 
-        if (isEnrichmentTrigger) {
+        if (isJobtrainTrigger) {
+            console.log("Scheduled Jobtrain scrape triggered at:", new Date().toISOString());
+            try {
+                const result = await scrapeJobtrain(env);
+                console.log("Scheduled Jobtrain scrape result:", result);
+            } catch (error) {
+                console.error("Scheduled Jobtrain scrape failed:", error);
+            }
+        } else if (isEnrichmentTrigger) {
             console.log("Scheduled enrichment triggered at:", new Date().toISOString());
             try {
                 const { enrichJobDetailsOnly } = await import("./scraper.js");

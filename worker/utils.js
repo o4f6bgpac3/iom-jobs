@@ -92,17 +92,18 @@ export function parseDate(dateText) {
 
     const text = dateText.trim();
 
-    // Try parsing with Date constructor first
-    const parsed = new Date(text);
-    if (!isNaN(parsed.getTime())) {
-        return parsed.toISOString().split("T")[0];
-    }
-
-    // Handle UK date format: DD/MM/YYYY
-    const ukMatch = text.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    // UK date format DD/MM/YYYY must be checked before the Date constructor,
+    // which reads "11/01/2027" as US-style 1 November rather than 11 January.
+    const ukMatch = text.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
     if (ukMatch) {
         const [, day, month, year] = ukMatch;
         return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+    }
+
+    // Try parsing with Date constructor
+    const parsed = new Date(text);
+    if (!isNaN(parsed.getTime())) {
+        return parsed.toISOString().split("T")[0];
     }
 
     // Handle format: "31 December 2025"
