@@ -226,6 +226,21 @@ Please generate a corrected SQL query.`;
 }
 
 /**
+ * Generate a structured (low temperature) response, e.g. JSON.
+ * Returns raw text with any code fences removed.
+ */
+export async function generateStructured(systemPrompt, userPrompt, env, label = "STRUCTURED") {
+    const llmConfig = getLLMConfig(env);
+
+    const raw = await executeWithRetry(systemPrompt, userPrompt, env, {
+        temperature: llmConfig.temperature.structured,
+        maxTokens: llmConfig.maxTokens.structured,
+    }, label);
+
+    return stripCodeFences(raw.replace(/^```json/i, "```"));
+}
+
+/**
  * Generate a natural language response (plain text)
  */
 export async function generateResponse(systemPrompt, userPrompt, env) {

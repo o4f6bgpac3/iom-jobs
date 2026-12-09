@@ -22,6 +22,7 @@ Table: jobs
 - employer TEXT — hiring organisation
 - location TEXT — work location (e.g. "Douglas", "Onchan")
 - classification TEXT — job category (e.g. "EDUCATION", "HEALTH AND SOCIAL CARE", "INFORMATION TECHNOLOGY")
+- categories TEXT — all categories for the job, pipe-delimited (e.g. "|HEALTHCARE|NURSING|"); may be NULL. When filtering by category, match classification LIKE ... OR categories LIKE ...
 - job_type TEXT — contract type (e.g. "Permanent", "Fixed Term")
 - hours_type TEXT — "full-time" or "part-time"
 - salary_min REAL — minimum salary (numeric, pounds sterling)

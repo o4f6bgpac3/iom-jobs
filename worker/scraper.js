@@ -8,6 +8,7 @@ import {
     parseJobtrainCards, extractJobtrainJobIds, isJobtrainSource,
 } from "./parser.js";
 import { getBrowserHeaders, sleep, generateJobGuid, parseSalaryRange } from "./utils.js";
+import { categoriseJobs } from "./categoriser.js";
 
 /**
  * Main scraping function - fetches and stores jobs with real-time updates
@@ -768,6 +769,16 @@ export async function enrichJobDetailsOnly(env) {
 
     try {
         const result = await enrichJobDetails(env, logId);
+
+        // Categorise jobs with no classification (each job once), now that most have descriptions
+        let categorisation;
+        try {
+            categorisation = await categoriseJobs(env);
+        } catch (error) {
+            console.error("Categorisation error:", error);
+            categorisation = { error: error.message };
+        }
+
         const duration = ((Date.now() - startTime) / 1000).toFixed(1);
 
         // Determine success/failure based on results
@@ -799,6 +810,7 @@ export async function enrichJobDetailsOnly(env) {
             enriched: result.enriched,
             attempted: result.attempted,
             failed: result.failed,
+            categorisation,
             duration: `${duration}s`,
         };
     } catch (error) {

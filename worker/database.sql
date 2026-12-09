@@ -18,7 +18,9 @@ CREATE TABLE IF NOT EXISTS jobs (
 
     -- Job classification
     job_type TEXT,
-    classification TEXT,
+    classification TEXT,             -- primary category (source's own, or first LLM category)
+    categories TEXT,                 -- all categories, pipe-delimited: "|HEALTHCARE|NURSING|"
+    categorised_at DATETIME,         -- when the LLM categoriser handled this job
     area TEXT,
     hours_option TEXT,
     hours_type TEXT,  -- 'full-time', 'part-time', or NULL

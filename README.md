@@ -313,6 +313,18 @@ Jobs are scraped twice daily via Cloudflare cron triggers (configured in `wrangl
 
 Trigger a Jobtrain scrape manually with `POST /scrape` and body `{"type": "jobtrain"}`.
 
+### Job categories
+
+Jobtrain gives no category per job, so jobs without a classification are categorised by the LLM, using gov.im's classification list. Each job can have up to 3 categories (`categories`, pipe-delimited); the first also becomes its `classification`. The classification filter matches either.
+
+The categoriser runs after each enrichment run, sends batches of 10, and stamps `categorised_at` so each job is sent to the LLM only once. Jobs wait for their description unless they are over 2 days old.
+
+Rollout (once):
+
+1. `cd worker && npx wrangler d1 execute iom-jobs --remote --file=./migrations/0001_job_categories.sql`
+2. Deploy, then trigger a Jobtrain scrape (`POST /scrape` with `{"type": "jobtrain"}`)
+3. `npx wrangler d1 execute iom-jobs --remote --file=./seeds/jobtrain-categories-2026-12-09.sql` (hand-classified current jobs, so only newer jobs go to the LLM)
+
 ---
 
 ## Forking This Project

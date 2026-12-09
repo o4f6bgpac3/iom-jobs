@@ -62,9 +62,10 @@ async function handleJobsRequest(request, env) {
         }
 
         // Classification filter
+        // Matches the primary classification or any of a job's categories
         if (params.classification) {
-            whereClause.push(`classification LIKE ?`);
-            queryParams.push(`%${params.classification}%`);
+            whereClause.push(`(classification LIKE ? OR categories LIKE ?)`);
+            queryParams.push(`%${params.classification}%`, `%${params.classification}%`);
         }
 
         // Job type filter
@@ -127,7 +128,7 @@ async function handleJobsRequest(request, env) {
         // Get jobs with all fields needed for display
         const jobsSql = `
             SELECT id, title, employer, location, salary_text, salary_min, salary_max, salary_type,
-                   job_type, hours_option, hours_type, classification, area,
+                   job_type, hours_option, hours_type, classification, categories, area,
                    posted_date, closing_date, start_date, scraped_at,
                    summary, description,
                    reference, contact_name, contact_email, contact_phone,
