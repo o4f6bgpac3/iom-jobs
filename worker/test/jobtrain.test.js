@@ -49,3 +49,21 @@ test("finds the Jobtrain job a gov.im advert links to", () => {
         "https://www.jobtrain.co.uk/iomgovjobs/displayjob.aspx?jobid=36054"
     );
 });
+
+// Catches: duplicates when a gov.im advert links only to Jobtrain's vacancies page
+// (no job ID), including gov.im's 50-character listing titles, without merging
+// different jobs that share a title in another department.
+test("matches gov.im duplicates by title and department", async () => {
+    const { findTitleDuplicates } = await import("../parser.js");
+    const jobtrain = [
+        { jobtrain_id: "1", title: "Senior Nurse - Neonatal Services", employer: "Manx Care" },
+        { jobtrain_id: "2", title: "Senior Education Support Officer - Cover Supervisor - St Ninian's High School", employer: "Department of Education, Sport and Culture" },
+        { jobtrain_id: "3", title: "Administrative Officer", employer: "Treasury" },
+    ];
+    const govim = [
+        { title: "Senior Nurse - Neonatal Services", employer: "Manx Care", additional_info: '{"title":"Senior Nurse - Neonatal Services"}' },
+        { title: "Senior Education Support Officer - Cover Superviso", employer: "Department of Education, Sport and Culture", additional_info: null },
+        { title: "Administrative Officer", employer: "Cabinet Office", additional_info: null },
+    ];
+    assert.deepEqual([...findTitleDuplicates(jobtrain, govim)].sort(), ["1", "2"]);
+});

@@ -5,7 +5,7 @@ import { CONFIG } from "./config.js";
 import {
     parseJobListings, parseJobDetail, parsePagination,
     extractJobtrainUrl, isJobtrainRedirect, parseJobtrainDetail,
-    parseJobtrainCards, extractJobtrainJobIds, isJobtrainSource,
+    parseJobtrainCards, extractJobtrainJobIds, isJobtrainSource, findTitleDuplicates,
 } from "./parser.js";
 import { getBrowserHeaders, sleep, generateJobGuid, parseSalaryRange } from "./utils.js";
 import { categoriseJobs } from "./categoriser.js";
@@ -263,8 +263,15 @@ export async function scrapeJobtrain(env) {
             return { success: false, error: errorMsg };
         }
 
-        // Jobtrain IDs already covered by gov.im rows
-        const govimIds = await getGovimJobtrainIds(env);
+        // Jobtrain IDs already covered by gov.im rows: by the Jobtrain link in the
+        // gov.im advert, or failing that by title and department
+        const linkedIds = await getGovimJobtrainIds(env);
+        const govimActive = await env.DB.prepare(`
+            SELECT title, employer, additional_info FROM jobs
+            WHERE guid NOT LIKE 'jobtrain-%' AND is_active = 1
+        `).all();
+        const titleIds = findTitleDuplicates([...jobsById.values()], govimActive.results || []);
+        const govimIds = new Set([...linkedIds, ...titleIds]);
 
         // Remove Jobtrain copies of jobs that gov.im now covers (stored before
         // the gov.im row was enriched and revealed its Jobtrain link)
@@ -297,7 +304,7 @@ export async function scrapeJobtrain(env) {
         await logScrapeComplete(env, logId, found, inserted, updated, status, message, sampleHtml);
 
         const duration = ((Date.now() - startTime) / 1000).toFixed(1);
-        console.log(`Jobtrain scrape: ${found} found (site reports ${totalMatches ?? "?"}), ${skipped} already on gov.im, ${newJobs.length} stored, ${removed} duplicates removed in ${duration}s`);
+        console.log(`Jobtrain scrape: ${found} found (site reports ${totalMatches ?? "?"}), ${skipped} already on gov.im (${titleIds.size} matched by title), ${newJobs.length} stored, ${removed} duplicates removed in ${duration}s`);
 
         return {
             success: true,
@@ -306,6 +313,7 @@ export async function scrapeJobtrain(env) {
                 found,
                 siteTotal: totalMatches,
                 alreadyOnGovim: skipped,
+                matchedByTitle: titleIds.size,
                 stored: newJobs.length,
                 duplicatesRemoved: removed,
                 fetchAttempts,

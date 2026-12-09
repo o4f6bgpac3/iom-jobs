@@ -38,6 +38,53 @@ export function extractJobtrainJobIds(text) {
     return ids;
 }
 
+const GOVIM_LISTING_TITLE_MAX = 50; // gov.im truncates listing titles to 50 characters
+
+function normaliseForMatch(text) {
+    return (text || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/**
+ * Jobtrain jobs that duplicate an active gov.im job by title and department.
+ * Fallback for gov.im adverts that link only to Jobtrain's general vacancies page,
+ * so their Jobtrain job ID is unknown. Closing dates can't be used: the two sites
+ * sometimes disagree on them for the same job.
+ *
+ * Titles must match exactly after normalising, except that a 50-character gov.im
+ * title (truncated by the listing) only has to be a prefix. Departments must match
+ * when both are known.
+ * @param {Array<{jobtrain_id: string, title: string, employer?: string}>} jobtrainJobs
+ * @param {Array<{title: string, employer?: string, additional_info?: string}>} govimRows
+ * @returns {Set<string>} Jobtrain job IDs that duplicate a gov.im job
+ */
+export function findTitleDuplicates(jobtrainJobs, govimRows) {
+    const govim = govimRows.map(row => {
+        let fullTitle = null;
+        try {
+            fullTitle = JSON.parse(row.additional_info || "{}").title || null;
+        } catch { /* ignore malformed JSON */ }
+        const title = fullTitle || row.title || "";
+        return {
+            title: normaliseForMatch(title),
+            truncated: !fullTitle && title.length >= GOVIM_LISTING_TITLE_MAX,
+            employer: normaliseForMatch(row.employer),
+        };
+    }).filter(g => g.title);
+
+    const duplicates = new Set();
+    for (const job of jobtrainJobs) {
+        const title = normaliseForMatch(job.title);
+        const employer = normaliseForMatch(job.employer);
+        if (!title) continue;
+        const match = govim.some(g =>
+            (g.truncated ? title.startsWith(g.title) : title === g.title)
+            && (!g.employer || !employer || g.employer === employer)
+        );
+        if (match) duplicates.add(job.jobtrain_id);
+    }
+    return duplicates;
+}
+
 /**
  * Whether a URL points at a Jobtrain-hosted job
  */
